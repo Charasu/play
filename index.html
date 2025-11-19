@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0"
+    />
+    <title>Charasu - Cavaliere dei Sentimenti</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+        --bg: #050508;
+        --panel: #101018;
+        --accent: #ffd369;
+        --rose: #ff7096;
+        --sky: #6de6ff;
+        --forest: #65ffb1;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at top, #101020, var(--bg));
+        color: #f1f5ff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        padding: 20px 14px 60px;
+        gap: 16px;
+      }
+
+      header {
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.4rem;
+        letter-spacing: 0.04em;
+      }
+
+      p {
+        margin: 0;
+        font-size: 0.95rem;
+        color: #b6c2ff;
+      }
+
+      canvas {
+        width: min(420px, 100%);
+        height: auto;
+        border-radius: 22px;
+        border: 2px solid #1f2438;
+        image-rendering: pixelated;
+        background: #04050a;
+        box-shadow: 0 25px 80px rgba(0, 0, 0, 0.6);
+      }
+
+      .panel {
+        width: min(420px, 100%);
+        background: var(--panel);
+        border-radius: 18px;
+        padding: 18px;
+        border: 1px solid rgba(255, 255, 255, 0.04);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .status {
+        font-size: 0.9rem;
+        color: #cdd5ff;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+      }
+
+      .instructions {
+        font-size: 0.85rem;
+        color: #99a6d8;
+        line-height: 1.4;
+      }
+
+      button {
+        appearance: none;
+        border: none;
+        padding: 12px 18px;
+        border-radius: 999px;
+        background: var(--accent);
+        color: #1a1a1a;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        cursor: pointer;
+        transition: transform 160ms ease, opacity 160ms ease;
+      }
+
+      button:active {
+        transform: scale(0.94);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Charasu: Cavaliere dei Sentimenti</h1>
+      <p>Una ragazza su un cavallo di pixel in cerca del suo compagno.</p>
+    </header>
+
+    <canvas width="360" height="640" id="game"></canvas>
+
+    <section class="panel">
+      <div class="status" id="status">
+        Tocca lo schermo per iniziare il viaggio.
+          </div>
+      <div class="instructions">
+        Tocca e tieni premuto per saltare gli ostacoli e raccogliere i globi
+        delle emozioni. Raggiungi il compagno ferito, raccontandogli come ti
+        senti lungo la strada.
+          </div>
+      <button id="restartBtn" hidden>Ricomincia</button>
+      </section>
+
+    <script>
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+      const statusLabel = document.getElementById("status");
+      const restartBtn = document.getElementById("restartBtn");
+
+      const WORLD = {
+        gravity: 0.6,
+        jump: -10,
+        ground: 520,
+        speed: 2.8,
+        moodGain: 18,
+        maxMood: 120,
+        feelings: [
+          "Sento il vento ricordarmi che non sono sola.",
+          "La paura ha il suono di una lama lontana.",
+          "Ogni battito del cavallo è un promemoria di coraggio.",
+          "Mi tremano le mani, ma non il cuore.",
+          "Ogni sorriso raccolto lungo il cammino lenisce la ferita.",
+          "Gli occhi piangono, ma l'anima canta il suo ritorno."
+        ]
+      };
+
+      const state = {
+        running: false,
+        rescued: false,
+        mood: 0,
+        storyLog: [],
+        lastFeeling: null
+      };
+
+      const player = {
+        x: 60,
+        y: WORLD.ground,
+        vy: 0,
+        width: 32,
+        height: 26,
+        airborne: false
+      };
+
+      const companion = {
+        x: 9999,
+        y: WORLD.ground - 18,
+        visible: false
+      };
+
+      const orbs = [];
+      const obstacles = [];
+
+      const rand = (min, max) => Math.random() * (max - min) + min;
+
+      const spawnOrb = () => {
+        orbs.push({
+          x: canvas.width + rand(160, 360),
+          y: rand(260, 460),
+          size: 12,
+          hue: rand(0, 360)
+        });
+      };
+
+      const spawnObstacle = () => {
+        obstacles.push({
+          x: canvas.width + rand(140, 300),
+          y: WORLD.ground - 20,
+          width: rand(28, 40),
+          height: rand(28, 46)
+        });
+      };
+
+      let orbTimer = 0;
+      let obstacleTimer = 0;
+      let companionTimer = 0;
+
+      const resetGame = () => {
+        state.running = false;
+        state.rescued = false;
+        state.mood = 0;
+        state.storyLog = [];
+        state.lastFeeling = null;
+        player.y = WORLD.ground;
+        player.vy = 0;
+        player.airborne = false;
+        companion.visible = false;
+        companion.x = 9999;
+        orbs.length = 0;
+        obstacles.length = 0;
+        orbTimer = 0;
+        obstacleTimer = 0;
+        companionTimer = 0;
+        statusLabel.textContent = "Tocca lo schermo per iniziare il viaggio.";
+        restartBtn.hidden = true;
+      };
+
+      const describeFeeling = () => {
+        const feeling =
+          WORLD.feelings[Math.floor(Math.random() * WORLD.feelings.length)];
+        state.storyLog.push(feeling);
+        state.lastFeeling = feeling;
+        statusLabel.textContent = feeling;
+      };
+
+      const beginJourney = () => {
+        if (state.running) return;
+        state.running = true;
+        describeFeeling();
+      };
+
+      const update = () => {
+        if (!state.running) return;
+
+        // movement
+        player.vy += WORLD.gravity;
+        player.y += player.vy;
+        if (player.y >= WORLD.ground) {
+          player.y = WORLD.ground;
+          player.vy = 0;
+          player.airborne = false;
+        }
+
+        // spawn logic
+        orbTimer -= WORLD.speed;
+        obstacleTimer -= WORLD.speed;
+        companionTimer += WORLD.speed;
+
+        if (orbTimer <= 0) {
+          spawnOrb();
+          orbTimer = rand(120, 200);
+        }
+
+        if (obstacleTimer <= 0) {
+          spawnObstacle();
+          obstacleTimer = rand(100, 180);
+        }
+
+        if (!state.rescued && state.mood >= WORLD.maxMood * 0.85) {
+          companion.visible = true;
+          companion.x = canvas.width - 80;
+        }
+
+        // update orbs
+        orbs.forEach((orb) => {
+          orb.x -= WORLD.speed * 1.2;
+        });
+        obstacles.forEach((ob) => {
+          ob.x -= WORLD.speed * 1.4;
+        });
+
+        // collisions orbs
+        for (let i = orbs.length - 1; i >= 0; i--) {
+          const orb = orbs[i];
+          if (orb.x + orb.size < 0) {
+            orbs.splice(i, 1);
+            continue;
+          }
+          const dx = player.x + player.width / 2 - (orb.x + orb.size / 2);
+          const dy = player.y - 10 - (orb.y + orb.size / 2);
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < orb.size) {
+            orbs.splice(i, 1);
+            state.mood = Math.min(state.mood + WORLD.moodGain, WORLD.maxMood);
+            describeFeeling();
+          }
+        }
+
+        // collisions obstacles
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+          const ob = obstacles[i];
+          if (ob.x + ob.width < 0) {
+            obstacles.splice(i, 1);
+            continue;
+          }
+          const collide =
+            player.x < ob.x + ob.width &&
+            player.x + player.width > ob.x &&
+            player.y < ob.y + ob.height &&
+            player.y + player.height > ob.y;
+          if (collide) {
+            state.mood = Math.max(state.mood - WORLD.moodGain / 2, 0);
+            statusLabel.textContent =
+              "Il dubbio fa inciampare il cavallo, respira...";
+            obstacles.splice(i, 1);
+            break;
+          }
+        }
+
+        // rescue condition
+        if (
+          companion.visible &&
+          player.x + player.width > companion.x &&
+          !state.rescued
+        ) {
+          state.rescued = true;
+          state.running = false;
+          const summary =
+            "Lo ritrovi accanto al fuoco. Gli racconti il viaggio, " +
+            "parlate di paura, speranza e del coraggio di sentirsi fragili.";
+          statusLabel.textContent = summary;
+          restartBtn.hidden = false;
+        }
+      };
+
+      const drawBackground = () => {
+        const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        gradient.addColorStop(0, "#0f1740");
+        gradient.addColorStop(0.5, "#112244");
+        gradient.addColorStop(1, "#051011");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = "#1b275a";
+        ctx.fillRect(0, WORLD.ground + 4, canvas.width, 200);
+        ctx.fillStyle = "#081f16";
+        ctx.fillRect(0, WORLD.ground + 44, canvas.width, canvas.height);
+      };
+
+      const drawStars = () => {
+        ctx.fillStyle = "#ffffff33";
+        for (let i = 0; i < 18; i++) {
+          ctx.fillRect(
+            ((i * 31) % canvas.width) + (i % 2) * 10,
+            (i * 17) % (WORLD.ground - 160),
+            2,
+            2
+          );
+        }
+      };
+
+      const drawPlayer = () => {
+        ctx.save();
+        ctx.translate(player.x, player.y - player.height);
+
+        // horse body
+        ctx.fillStyle = "#513627";
+        ctx.fillRect(0, 10, 32, 14);
+        ctx.fillRect(4, 20, 6, 12);
+        ctx.fillRect(22, 20, 6, 12);
+
+        // tail
+        ctx.fillStyle = "#2e1b12";
+        ctx.fillRect(28, 14, 6, 10);
+
+        // mane
+        ctx.fillStyle = "#6d4230";
+        ctx.fillRect(2, 6, 8, 6);
+
+        // rider legs
+        ctx.fillStyle = "#1a1f2f";
+        ctx.fillRect(10, 16, 4, 10);
+        ctx.fillRect(14, 16, 4, 10);
+
+        // torso
+        ctx.fillStyle = "#ff809d";
+        ctx.fillRect(10, 8, 12, 10);
+
+        // head
+        ctx.fillStyle = "#ffd5c2";
+        ctx.fillRect(14, 2, 8, 8);
+
+        // hair
+        ctx.fillStyle = "#3d2d68";
+        ctx.fillRect(12, 2, 4, 10);
+
+        ctx.restore();
+      };
+
+      const drawCompanion = () => {
+        if (!companion.visible) return;
+        ctx.save();
+        ctx.translate(companion.x, companion.y - 18);
+        ctx.fillStyle = "#1a2338";
+        ctx.fillRect(0, 8, 12, 10);
+        ctx.fillStyle = "#ffd9b4";
+        ctx.fillRect(2, 2, 8, 8);
+        ctx.fillStyle = "#f0a978";
+        ctx.fillRect(4, 14, 6, 6);
+        ctx.restore();
+      };
+
+      const drawOrbs = () => {
+        orbs.forEach((orb) => {
+          ctx.fillStyle = `hsla(${orb.hue}, 90%, 70%, 0.9)`;
+          ctx.beginPath();
+          ctx.arc(orb.x, orb.y, orb.size / 2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff55";
+          ctx.stroke();
+        });
+      };
+
+      const drawObstacles = () => {
+        ctx.fillStyle = "#0e1220";
+        obstacles.forEach((ob) => {
+          ctx.fillRect(ob.x, ob.y, ob.width, ob.height);
+          ctx.fillStyle = "#1c2440";
+          ctx.fillRect(ob.x + 4, ob.y + 4, ob.width - 8, ob.height - 8);
+          ctx.fillStyle = "#0e1220";
+        });
+      };
+
+      const drawMoodMeter = () => {
+        const meterWidth = 280;
+        const meterHeight = 14;
+        const x = 40;
+        const y = 46;
+
+        ctx.fillStyle = "#101428";
+        ctx.fillRect(x, y, meterWidth, meterHeight);
+        ctx.fillStyle = "#1e2748";
+        ctx.fillRect(x, y, meterWidth, meterHeight);
+
+        const fillWidth = (state.mood / WORLD.maxMood) * meterWidth;
+        const gradient = ctx.createLinearGradient(x, y, x + meterWidth, y);
+        gradient.addColorStop(0, "#ffe082");
+        gradient.addColorStop(0.5, "#ff80b5");
+        gradient.addColorStop(1, "#7cffea");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(x, y, fillWidth, meterHeight);
+
+        ctx.strokeStyle = "#ffffff33";
+        ctx.strokeRect(x, y, meterWidth, meterHeight);
+      };
+
+      const render = () => {
+        drawBackground();
+        drawStars();
+        drawMoodMeter();
+        drawOrbs();
+        drawObstacles();
+        drawCompanion();
+        drawPlayer();
+      };
+
+      const loop = () => {
+        update();
+        render();
+        requestAnimationFrame(loop);
+      };
+
+      const jump = () => {
+        if (!state.running) beginJourney();
+        if (player.airborne) return;
+        player.vy = WORLD.jump;
+        player.airborne = true;
+      };
+
+      const handleInput = (evt) => {
+        evt.preventDefault();
+        jump();
+      };
+
+      canvas.addEventListener("pointerdown", handleInput, { passive: false });
+      document.addEventListener(
+        "keydown",
+        (evt) => {
+          if (evt.code === "Space" || evt.code === "ArrowUp") {
+            jump();
+          }
+        },
+        false
+      );
+
+      restartBtn.addEventListener("click", () => {
+        resetGame();
+      });
+
+      resetGame();
+      loop();
+    </script>
+  </body>
+</html>
+
